@@ -1,0 +1,39 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+python3 -B -m unittest
+python3 -B - <<'PY'
+import os
+import subprocess
+import sys
+
+for root, dirs, files in os.walk('.', followlinks=False):
+    dirs[:] = [
+        name for name in dirs
+        if not (name == '.git' and not os.path.islink(os.path.join(root, name)))
+    ]
+    for name in dirs + files:
+        path = os.path.join(root, name)
+        if os.path.islink(path) or name == '__pycache__':
+            sys.exit('invalid tree entry: ' + path)
+    for name in files:
+        path = os.path.join(root, name)
+        with open(path, 'rb') as file:
+            data = file.read()
+        if b'\0' in data:
+            sys.exit('NUL byte in: ' + path)
+        try:
+            data.decode('utf-8')
+        except UnicodeDecodeError:
+            sys.exit('invalid UTF-8 in: ' + path)
+
+for path, output, code in (
+    ('samples/clean-siren.txt', b'siren-check 422260208\n', 0),
+    ('samples/clean-siret.txt', b'siren-check 42226020800026\n', 0),
+    ('samples/bad-check.txt', b'error bad-check\n', 1),
+):
+    result = subprocess.run([sys.executable, '-B', '-m', 'siren_check', path],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if (result.stdout, result.stderr, result.returncode) != (output, b'', code):
+        sys.exit('sample failed: ' + path)
+PY
